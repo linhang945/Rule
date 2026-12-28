@@ -1,23 +1,28 @@
 /*
- * po0 防火墙自动加白 (按 Wi-Fi SSID 自动切换 CF 优选 / 原版双端点)
+ * po0 防火墙自动加白 (按 Wi-Fi SSID 自动切换双路由器 CF 优选 / 原版双端点)
  * 兼容：Surge / Stash / Shadowrocket / Loon / Quantumult X
  *
  * 行为说明：
- * - 当当前 Wi-Fi SSID 命中模块参数 cf_ssids（或 cf_ssids 为 "*"）时：
+ * - 当当前 Wi-Fi SSID 命中模块参数 gl_ssids（默认 GL-MT3000,CMCC-EDU）或 qwrt_ssids（默认 QWRT）
+ *   （或兼容旧参数 cf_ssids / 填 "*"）时：
  *     走 https://console.po0.io/modules/servers/penguin/api/firewall.php?action=add&token=<token>[&slot=N]
- *     配合 Surge [Host] console.po0.io = <cf_ip>，固定命中校园网/移动 CGNAT 目标出口 /24。
+ *     配合 Surge [Host] console.po0.io = script:po0-cf-dns，按 SSID 分别解析到对应路由器的优选 CF 节点 IP。
  * - 其他 Wi-Fi、有线或蜂窝网络下：
  *     走原脚本逻辑：主端点 43.142.1.200/api/firewall/<token>/add，失败自动回退 124.221.69.228。
  */
 
 var INLINE_TOKENS = "";
-var INLINE_CF_SSIDS = "GL-MT3000,QWRT,CMCC-EDU";
+var INLINE_GL_SSIDS = "GL-MT3000,CMCC-EDU";
+var INLINE_QWRT_SSIDS = "QWRT";
+var INLINE_CF_SSIDS = "";
 
 var API_CONSOLE = "https://console.po0.io/modules/servers/penguin/api/firewall.php";
 var API_PRIMARY = "https://43.142.1.200/api/firewall/";
 var API_LEGACY = "https://124.221.69.228/api/firewall/";
 var STORE_PREFIX = "po0_fw_";
 var TOKENS_KEY = "po0fw_tokens";
+var GL_SSIDS_KEY = "po0fw_gl_ssids";
+var QWRT_SSIDS_KEY = "po0fw_qwrt_ssids";
 var CF_SSIDS_KEY = "po0fw_cf_ssids";
 var HIST_WINDOW_MS = 24 * 3600 * 1000; // 📶 标记的记账窗口
 
@@ -113,10 +118,9 @@ function getCurrentSsid() {
   }
 }
 
-function shouldUseCfMode() {
-  var raw = getArgumentParam("cf_ssids") || storeRead(CF_SSIDS_KEY) || INLINE_CF_SSIDS || "";
-  if (!raw) return false;
-  var list = raw
+function parseSsidList(raw) {
+  if (!raw) return [];
+  return raw
     .split(/[,|;、\r\n]+/)
     .map(function (s) {
       return s.trim();
@@ -124,11 +128,33 @@ function shouldUseCfMode() {
     .filter(function (s) {
       return s.length > 0;
     });
-  if (list.length === 0) return false;
-  if (list.indexOf("*") !== -1) return true;
+}
+
+function getCfProfile() {
   var ssid = getCurrentSsid();
-  if (!ssid) return false;
-  return list.indexOf(ssid) !== -1;
+  var rawGl = getArgumentParam("gl_ssids") || storeRead(GL_SSIDS_KEY) || "";
+  var rawQwrt = getArgumentParam("qwrt_ssids") || storeRead(QWRT_SSIDS_KEY) || "";
+  var rawLegacy = getArgumentParam("cf_ssids") || storeRead(CF_SSIDS_KEY) || INLINE_CF_SSIDS || "";
+
+  if (!rawGl && !rawQwrt && !rawLegacy) {
+    rawGl = INLINE_GL_SSIDS;
+    rawQwrt = INLINE_QWRT_SSIDS;
+  }
+
+  var qwrtList = parseSsidList(rawQwrt);
+  var glList = parseSsidList(rawGl);
+  var legacyList = parseSsidList(rawLegacy);
+
+  if (ssid) {
+    if (qwrtList.indexOf(ssid) !== -1) return "qwrt";
+    if (glList.indexOf(ssid) !== -1) return "gl";
+    if (legacyList.indexOf(ssid) !== -1) return "cf";
+  }
+
+  if (qwrtList.indexOf("*") !== -1) return "qwrt";
+  if (glList.indexOf("*") !== -1) return "gl";
+  if (legacyList.indexOf("*") !== -1) return "cf";
+  return "";
 }
 
 function onCellular() {
@@ -300,7 +326,8 @@ function describe(index, ctx) {
   return head + "✅ " + st.whitelist.length + "/" + st.limit + "\n    " + ips;
 }
 
-var useCfMode = shouldUseCfMode();
+var cfProfile = getCfProfile();
+var useCfMode = cfProfile.length > 0;
 var tokens = (getArgumentParam("tokens") || storeRead(TOKENS_KEY) || INLINE_TOKENS || "")
   .split(/[,|;、\s]+/)
   .map(function (s) {
@@ -340,7 +367,7 @@ if (tokens.length === 0) {
       if (st.currentIp) exitIp = st.currentIp;
       lines.push(describe(i, results[i]));
 
-      var state = (st.currentIp || "?") + "|" + (st.applied ? "1" : "0") + "|" + (useCfMode ? "cf" : "std");
+      var state = (st.currentIp || "?") + "|" + (st.applied ? "1" : "0") + "|" + (cfProfile || "std");
       if (storeRead(results[i].kvState) !== state) {
         storeWrite(state, results[i].kvState);
         changed = true;
@@ -348,7 +375,14 @@ if (tokens.length === 0) {
     }
 
     var allOk = okCount === results.length;
-    var modeTag = useCfMode ? " [CF]" : "";
+    var modeTag =
+      cfProfile === "gl"
+        ? " [CF:GL]"
+        : cfProfile === "qwrt"
+        ? " [CF:QWRT]"
+        : cfProfile
+        ? " [CF]"
+        : "";
     var title =
       "po0 加白" + modeTag + " " + okCount + "/" + results.length + " · 出口 " + exitIp + (onCellular() ? " 📶" : "");
     var content = lines.join("\n");
