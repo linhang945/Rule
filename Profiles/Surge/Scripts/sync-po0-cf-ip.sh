@@ -10,7 +10,8 @@
 
 set -eu
 
-REPO_DIR="/Users/linhang/Rule"
+SCRIPT_DIR=$(CDPATH= cd "$(dirname "$0")" && pwd)
+REPO_DIR="${PO0_REPO_DIR:-$(cd "$SCRIPT_DIR/../../.." && pwd)}"
 MODULE_REL="Profiles/Surge/Module/po0-firewall-whitelist-cf.sgmodule"
 MODULE_FILE="${REPO_DIR}/${MODULE_REL}"
 ROUTER_SSH="${PO0_ROUTER_SSH:-root@10.10.10.2}"
@@ -21,10 +22,13 @@ if [ "${1:-}" = "--force" ]; then
   REMOTE_CMD="/usr/bin/po0cf.sh find-ip-force"
 fi
 
-SSH_OPTS="-o BatchMode=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new"
+SSH_OPTS="-o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new"
 if [ -f "$ROUTER_KEY" ]; then
   SSH_OPTS="$SSH_OPTS -i $ROUTER_KEY"
 fi
+
+cd "$REPO_DIR"
+git pull --ff-only origin master >/dev/null 2>&1 || true
 
 echo "[sync-po0-cf] 正在通过 SSH (${ROUTER_SSH}) 获取优选 CF IP..."
 # shellcheck disable=SC2086
