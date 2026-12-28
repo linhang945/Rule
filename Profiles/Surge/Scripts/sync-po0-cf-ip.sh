@@ -21,6 +21,25 @@ GL_ROUTER_SSH="${PO0_GL_ROUTER_SSH:-${PO0_ROUTER_SSH:-root@10.10.10.2}}"
 GL_ROUTER_KEY="${PO0_GL_ROUTER_KEY:-${PO0_ROUTER_KEY:-$HOME/.ssh/gl_mt3000}}"
 QWRT_ROUTER_SSH="${PO0_QWRT_ROUTER_SSH:-root@10.10.10.7}"
 QWRT_ROUTER_KEY="${PO0_QWRT_ROUTER_KEY:-$HOME/.ssh/qwrt}"
+# 严格串行：两台路由器禁止并发执行（避免共用动态白名单槽位互相挤占及触发 API 限流）
+ROUTER_INTERVAL="${PO0_ROUTER_INTERVAL:-3}"
+LOCK_DIR="${PO0_SYNC_LOCK_DIR:-/tmp/sync-po0-cf-ip.lock}"
+
+cleanup_lock() {
+  rm -rf "$LOCK_DIR" 2>/dev/null || true
+}
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+  old_pid=""
+  [ -f "$LOCK_DIR/pid" ] && old_pid=$(cat "$LOCK_DIR/pid" 2>/dev/null || true)
+  if [ -n "$old_pid" ] && kill -0 "$old_pid" 2>/dev/null; then
+    echo "[sync-po0-cf] ⚠️ 已有同步任务正在运行 (PID ${old_pid})，禁止并发执行，本次退出。" >&2
+    exit 1
+  fi
+  rm -rf "$LOCK_DIR" 2>/dev/null || true
+  mkdir "$LOCK_DIR"
+fi
+printf '%s\n' "$$" > "$LOCK_DIR/pid" 2>/dev/null || true
+trap cleanup_lock EXIT HUP INT TERM
 
 GL_CMD="/usr/bin/po0cf.sh find-ip"
 QWRT_CMD="/usr/bin/po0cf.sh find-ip"
@@ -81,12 +100,18 @@ OLD_GL_IP=$(sed -n '/^# CF_IP_DNS_START$/,/^# CF_IP_DNS_END$/s/.*gl_ip=\([0-9.]*
 OLD_QWRT_IP=$(sed -n '/^# CF_IP_DNS_START$/,/^# CF_IP_DNS_END$/s/.*qwrt_ip=\([0-9.]*\).*/\1/p' "$MODULE_FILE" | head -n 1 | tr -d ' \r\n')
 
 FAILED=0
+# 严格按路由器逐台串行执行：先完整跑完 GL-MT3000，再间隔等待后执行 QWRT，禁止并发
 if NEW_GL_IP=$(fetch_router_ip "GL-MT3000" "$GL_ROUTER_SSH" "$GL_ROUTER_KEY" "$GL_CMD"); then
   :
 else
   echo "[sync-po0-cf] ❌ 获取 GL-MT3000 优选 CF IP 失败" >&2
   NEW_GL_IP="$OLD_GL_IP"
   FAILED=1
+fi
+
+if [ "$ROUTER_INTERVAL" -gt 0 ] 2>/dev/null; then
+  echo "[sync-po0-cf] GL-MT3000 已完成，等待 ${ROUTER_INTERVAL}s 后再执行 QWRT（严格串行）..." >&2
+  sleep "$ROUTER_INTERVAL"
 fi
 
 if NEW_QWRT_IP=$(fetch_router_ip "QWRT" "$QWRT_ROUTER_SSH" "$QWRT_ROUTER_KEY" "$QWRT_CMD"); then
