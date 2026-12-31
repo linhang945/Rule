@@ -2,7 +2,7 @@
 #!desc=按 Wi-Fi SSID 动态将 console.po0.io 解析到对应路由器的优选 Cloudflare 节点 IP（GL-MT3000 / CMCC-EDU 走 GL-MT3000 优选，QWRT 走 QWRT 优选）解决多出口 CGNAT；其他 Wi-Fi 或蜂窝网络下走原版官方双 IP 端点。优选 IP 由 Orca + GL-MT3000 / QWRT 自动维护并同步至 GitHub，Surge 刷新外部资源即可自动更新。
 #!category=po0
 #!author=reallinzc (modified for Orca + dual-router CF egress)
-#!version=2026.12.29
+#!version=2026.12.30
 #!arguments=tokens:"",gl_ssids:"GL-MT3000,CMCC-EDU",qwrt_ssids:"QWRT"
 #!arguments-desc=tokens: po0 防火墙 API token（pgnfw_ 开头），多台机器用英文逗号 , 分割；可选在 token 后加 @槽位（如 pgnfw_xxx@0）\ngl_ssids: 走 GL-MT3000 优选 CF IP 的 Wi-Fi SSID（默认 GL-MT3000,CMCC-EDU）\nqwrt_ssids: 走 QWRT 优选 CF IP 的 Wi-Fi SSID（默认 QWRT）
 
@@ -13,6 +13,7 @@ console.po0.io = script:po0-cf-dns
 # CF 优选端点直连
 DOMAIN,console.po0.io,DIRECT
 # CF_IP_RULE_START
+IP-CIDR,104.17.130.8/32,DIRECT,no-resolve
 IP-CIDR,104.17.55.33/32,DIRECT,no-resolve
 # CF_IP_RULE_END
 # 原脚本官方双端点直连
@@ -21,7 +22,7 @@ IP-CIDR,124.221.69.228/32,DIRECT,no-resolve
 
 [Script]
 # CF_IP_DNS_START
-po0-cf-dns = type=dns,script-path=https://raw.githubusercontent.com/linhang945/Rule/master/Profiles/Surge/Scripts/po0-cf-dns.js,argument="gl_ip=104.17.55.33&qwrt_ip=104.17.55.33&gl_ssids={{{gl_ssids}}}&qwrt_ssids={{{qwrt_ssids}}}"
+po0-cf-dns = type=dns,script-path=https://raw.githubusercontent.com/linhang945/Rule/master/Profiles/Surge/Scripts/po0-cf-dns.js,argument="gl_ip=104.17.130.8&qwrt_ip=104.17.55.33&gl_ssids={{{gl_ssids}}}&qwrt_ssids={{{qwrt_ssids}}}"
 # CF_IP_DNS_END
 po0-fw-cron = type=cron,cronexp="*/10 * * * *",script-path=https://raw.githubusercontent.com/linhang945/Rule/master/Profiles/Surge/Scripts/po0-firewall-whitelist-cf.js,timeout=60,argument="tokens={{{tokens}}}&gl_ssids={{{gl_ssids}}}&qwrt_ssids={{{qwrt_ssids}}}"
 po0-fw-event = type=event,event-name=network-changed,script-path=https://raw.githubusercontent.com/linhang945/Rule/master/Profiles/Surge/Scripts/po0-firewall-whitelist-cf.js,timeout=60,argument="tokens={{{tokens}}}&gl_ssids={{{gl_ssids}}}&qwrt_ssids={{{qwrt_ssids}}}"
